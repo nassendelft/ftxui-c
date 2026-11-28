@@ -688,13 +688,14 @@ static void test_component_callbacks(void) {
     int cursor = 0;
     bool on_change_called = false;
     bool on_enter_called = false;
-    ftxui_input_options_t opts;
+    ftxui_input_options_t opts = {0};
     opts.content = content;
     opts.placeholder = "type here";
     opts.multiline = &multiline;
     opts.insert = &insert;
     opts.cursor_position = &cursor;
     opts.on_change = set_flag;
+    opts.on_change_userdata = &on_change_called;
     opts.on_change_destructor = NULL;
     opts.on_enter = set_flag;
     opts.on_enter_userdata = &on_enter_called;
@@ -853,6 +854,232 @@ static void test_hoverable_callbacks(void) {
 }
 
 // ---------------------------------------------------------------------------
+// Component transform callbacks (Input, Checkbox, Radiobox, MenuEntry, Menu, Dropdown)
+// ---------------------------------------------------------------------------
+typedef struct {
+    int  calls;
+    bool last_is_placeholder;
+    bool last_focused;
+    bool last_hovered;
+} input_transform_probe_t;
+
+static ftxui_element_handle_t custom_input_transform(ftxui_input_state_t state, void* userdata) {
+    input_transform_probe_t* probe = (input_transform_probe_t*)userdata;
+    probe->calls++;
+    probe->last_is_placeholder = state.is_placeholder;
+    probe->last_focused = state.focused;
+    probe->last_hovered = state.hovered;
+    return ftxui_element_border_rounded(state.element);
+}
+
+static ftxui_element_handle_t custom_entry_transform(ftxui_entry_state_t state, void* userdata) {
+    int* calls = (int*)userdata;
+    (*calls)++;
+    return ftxui_element_bold(ftxui_element_text(state.label));
+}
+
+static ftxui_element_handle_t custom_dropdown_transform(
+    bool open,
+    ftxui_element_handle_t checkbox,
+    ftxui_element_handle_t radiobox,
+    void* userdata
+) {
+    int* calls = (int*)userdata;
+    (*calls)++;
+    if (open) {
+        ftxui_element_handle_t els[2] = {checkbox, radiobox};
+        return ftxui_element_vbox(els, 2);
+    }
+    ftxui_element_destroy(radiobox);
+    return checkbox;
+}
+
+static void test_component_transforms(void) {
+    printf("test_component_transforms...");
+
+    // 1. Input transform + password + Default/Spacious presets
+    {
+        ftxui_string_handle_t str = ftxui_string_create("");
+        bool password = true;
+        input_transform_probe_t probe = {0};
+
+        ftxui_input_options_t opts = ftxui_input_options_default();
+        opts.content = str;
+        opts.placeholder = "enter secret";
+        opts.password = &password;
+        opts.transform = custom_input_transform;
+        opts.transform_userdata = &probe;
+
+        ftxui_component_handle_t inp = ftxui_component_input_with_options(opts);
+        assert(inp != NULL);
+
+        // Render empty -> is_placeholder must be true
+        ftxui_element_handle_t el1 = ftxui_component_render(inp);
+        assert(el1 != NULL);
+        ftxui_element_destroy(el1);
+        assert(probe.calls == 1);
+        assert(probe.last_is_placeholder == true);
+
+        // Render non-empty -> is_placeholder must be false
+        ftxui_string_set(str, "secret");
+        ftxui_element_handle_t el2 = ftxui_component_render(inp);
+        assert(el2 != NULL);
+        ftxui_element_destroy(el2);
+        assert(probe.calls == 2);
+        assert(probe.last_is_placeholder == false);
+
+        ftxui_component_destroy(inp);
+
+        // Spacious preset smoke + render
+        ftxui_input_options_t spacious = ftxui_input_options_spacious();
+        spacious.content = str;
+        ftxui_component_handle_t inp_spacious = ftxui_component_input_with_options(spacious);
+        assert(inp_spacious != NULL);
+        ftxui_element_handle_t el3 = ftxui_component_render(inp_spacious);
+        assert(el3 != NULL);
+        ftxui_element_destroy(el3);
+        ftxui_component_destroy(inp_spacious);
+
+        ftxui_string_destroy(str);
+    }
+
+    // 2. Checkbox with options + transform
+    {
+        bool checked = true;
+        int calls = 0;
+        ftxui_checkbox_options_t opts = ftxui_checkbox_options_simple();
+        opts.label = "Custom check";
+        opts.checked = &checked;
+        opts.transform = custom_entry_transform;
+        opts.transform_userdata = &calls;
+
+        ftxui_component_handle_t chk = ftxui_component_checkbox_with_options(opts);
+        assert(chk != NULL);
+        ftxui_element_handle_t el = ftxui_component_render(chk);
+        assert(el != NULL);
+        ftxui_element_destroy(el);
+        assert(calls == 1);
+        ftxui_component_destroy(chk);
+    }
+
+    // 3. Radiobox with options + transform
+    {
+        const char* entries[] = {"One", "Two", "Three"};
+        int selected = 1;
+        int focused_entry = 0;
+        int calls = 0;
+        ftxui_radiobox_options_t opts = ftxui_radiobox_options_simple();
+        opts.entries = entries;
+        opts.count = 3;
+        opts.selected = &selected;
+        opts.focused_entry = &focused_entry;
+        opts.transform = custom_entry_transform;
+        opts.transform_userdata = &calls;
+
+        ftxui_component_handle_t rb = ftxui_component_radiobox_with_options(opts);
+        assert(rb != NULL);
+        ftxui_element_handle_t el = ftxui_component_render(rb);
+        assert(el != NULL);
+        ftxui_element_destroy(el);
+        assert(calls == 3);
+        ftxui_component_destroy(rb);
+    }
+
+    // 4. MenuEntry with options + transform
+    {
+        int calls = 0;
+        ftxui_menu_entry_options_t opts = {0};
+        opts.label = "Entry";
+        opts.transform = custom_entry_transform;
+        opts.transform_userdata = &calls;
+
+        ftxui_component_handle_t me = ftxui_component_menu_entry_with_options(opts);
+        assert(me != NULL);
+        ftxui_element_handle_t el = ftxui_component_render(me);
+        assert(el != NULL);
+        ftxui_element_destroy(el);
+        assert(calls == 1);
+        ftxui_component_destroy(me);
+    }
+
+    // 5. Menu with options + transform + presets
+    {
+        const char* entries[] = {"Alpha", "Beta"};
+        int selected = 0;
+        int calls = 0;
+        ftxui_menu_options_t opts = ftxui_menu_options_horizontal();
+        opts.entries = entries;
+        opts.count = 2;
+        opts.selected = &selected;
+        opts.entries_transform = custom_entry_transform;
+        opts.entries_transform_userdata = &calls;
+        opts.elements_prefix = render_empty;
+        opts.elements_postfix = render_empty;
+
+        ftxui_component_handle_t mn = ftxui_component_menu_with_options(opts);
+        assert(mn != NULL);
+        ftxui_element_handle_t el = ftxui_component_render(mn);
+        assert(el != NULL);
+        ftxui_element_destroy(el);
+        assert(calls == 2);
+        ftxui_component_destroy(mn);
+
+        // Verify other presets render cleanly
+        ftxui_menu_options_t presets[] = {
+            ftxui_menu_options_vertical(),
+            ftxui_menu_options_vertical_animated(),
+            ftxui_menu_options_horizontal_animated(),
+            ftxui_menu_options_toggle(),
+        };
+        for (int i = 0; i < 4; i++) {
+            presets[i].entries = entries;
+            presets[i].count = 2;
+            presets[i].selected = &selected;
+            ftxui_component_handle_t p = ftxui_component_menu_with_options(presets[i]);
+            assert(p != NULL);
+            ftxui_element_handle_t pel = ftxui_component_render(p);
+            assert(pel != NULL);
+            ftxui_element_destroy(pel);
+            ftxui_component_destroy(p);
+        }
+    }
+
+    // 6. Dropdown with options + checkbox/radiobox/layout transforms
+    {
+        const char* entries[] = {"X", "Y"};
+        int selected = 0;
+        bool open = true;
+        int cb_calls = 0;
+        int rb_calls = 0;
+        int layout_calls = 0;
+
+        ftxui_dropdown_options_t opts = {0};
+        opts.entries = entries;
+        opts.count = 2;
+        opts.selected = &selected;
+        opts.open = &open;
+        opts.checkbox_transform = custom_entry_transform;
+        opts.checkbox_transform_userdata = &cb_calls;
+        opts.radiobox_transform = custom_entry_transform;
+        opts.radiobox_transform_userdata = &rb_calls;
+        opts.transform = custom_dropdown_transform;
+        opts.transform_userdata = &layout_calls;
+
+        ftxui_component_handle_t dd = ftxui_component_dropdown_with_options(opts);
+        assert(dd != NULL);
+        ftxui_element_handle_t el = ftxui_component_render(dd);
+        assert(el != NULL);
+        ftxui_element_destroy(el);
+        assert(cb_calls == 1);
+        assert(rb_calls == 2);
+        assert(layout_calls == 1);
+        ftxui_component_destroy(dd);
+    }
+
+    printf(" OK\n");
+}
+
+// ---------------------------------------------------------------------------
 
 int main(void) {
     printf("=== test_app_api ===\n");
@@ -878,6 +1105,7 @@ int main(void) {
     test_loop_run_once_blocking();
     test_maybe_fn();
     test_hoverable_callbacks();
+    test_component_transforms();
     printf("=== all tests passed ===\n");
     return 0;
 }

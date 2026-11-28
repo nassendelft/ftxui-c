@@ -1123,7 +1123,8 @@ typedef struct {
     int index;
 } ftxui_entry_state_t;
 
-typedef ftxui_element_handle_t (*ftxui_button_transform_t)(ftxui_entry_state_t state, void* userdata);
+typedef ftxui_element_handle_t (*ftxui_entry_transform_t)(ftxui_entry_state_t state, void* userdata);
+typedef ftxui_entry_transform_t ftxui_button_transform_t;
 
 typedef struct {
     ftxui_animated_colors_option_t animated_colors;
@@ -1144,6 +1145,20 @@ FTXUI_C_API ftxui_button_option_t ftxui_button_option_animated(ftxui_color_handl
 FTXUI_C_API ftxui_component_handle_t ftxui_component_checkbox(const char* label, bool* checked);
 FTXUI_C_API ftxui_component_handle_t ftxui_component_checkbox_with_change(const char* label, bool* checked, ftxui_callback_t on_change, void* userdata, ftxui_destructor_t destructor);
 
+typedef struct {
+    const char*             label;
+    bool*                   checked;
+    ftxui_entry_transform_t transform;
+    void*                   transform_userdata;
+    ftxui_destructor_t      transform_destructor;
+    ftxui_callback_t        on_change;
+    void*                   on_change_userdata;
+    ftxui_destructor_t      on_change_destructor;
+} ftxui_checkbox_options_t;
+
+FTXUI_C_API ftxui_checkbox_options_t ftxui_checkbox_options_simple(void);
+FTXUI_C_API ftxui_component_handle_t ftxui_component_checkbox_with_options(ftxui_checkbox_options_t opts);
+
 // --- Input ---
 // String handle wraps a mutable std::string for use with Input components.
 
@@ -1155,20 +1170,40 @@ FTXUI_C_API void ftxui_string_destroy(ftxui_string_handle_t str);
 FTXUI_C_API ftxui_component_handle_t ftxui_component_input(ftxui_string_handle_t content, const char* placeholder);
 FTXUI_C_API ftxui_component_handle_t ftxui_component_input_password(ftxui_string_handle_t content, const char* placeholder);
 
+// State passed to ftxui_input_transform_t.
+// `element` is an owned handle for the pre-rendered input content/placeholder:
+// pass it through decorators/layouts and return the result (consuming it),
+// return it unchanged, or call ftxui_element_destroy(state.element) if replacing it.
+typedef struct {
+    ftxui_element_handle_t element;
+    bool                   hovered;
+    bool                   focused;
+    bool                   is_placeholder;
+} ftxui_input_state_t;
+
+typedef ftxui_element_handle_t (*ftxui_input_transform_t)(ftxui_input_state_t state, void* userdata);
+
 // Input with full options. NULL pointer fields use FTXUI defaults.
 typedef struct {
-    ftxui_string_handle_t content;
-    const char*           placeholder;
-    bool*                 multiline;
-    bool*                 insert;
-    int*                  cursor_position;
-    ftxui_callback_t      on_change;
-    void*                 on_change_userdata;
-    ftxui_destructor_t    on_change_destructor;
-    ftxui_callback_t      on_enter;
-    void*                 on_enter_userdata;
-    ftxui_destructor_t    on_enter_destructor;
+    ftxui_string_handle_t   content;
+    const char*             placeholder;
+    bool*                   multiline;
+    bool*                   insert;
+    int*                    cursor_position;
+    ftxui_callback_t        on_change;
+    void*                   on_change_userdata;
+    ftxui_destructor_t      on_change_destructor;
+    ftxui_callback_t        on_enter;
+    void*                   on_enter_userdata;
+    ftxui_destructor_t      on_enter_destructor;
+    bool*                   password;
+    ftxui_input_transform_t transform;
+    void*                   transform_userdata;
+    ftxui_destructor_t      transform_destructor;
 } ftxui_input_options_t;
+
+FTXUI_C_API ftxui_input_options_t ftxui_input_options_default(void);
+FTXUI_C_API ftxui_input_options_t ftxui_input_options_spacious(void);
 FTXUI_C_API ftxui_component_handle_t ftxui_component_input_with_options(ftxui_input_options_t opts);
 
 // --- Toggle ---
@@ -1187,6 +1222,22 @@ FTXUI_C_API ftxui_component_handle_t ftxui_component_slider_float_direction(floa
 FTXUI_C_API ftxui_component_handle_t ftxui_component_radiobox(const char** entries, int count, int* selected);
 FTXUI_C_API ftxui_component_handle_t ftxui_component_radiobox_with_change(const char** entries, int count, int* selected, ftxui_callback_t on_change, void* userdata, ftxui_destructor_t destructor);
 
+typedef struct {
+    const char**            entries;
+    int                     count;
+    int*                    selected;
+    int*                    focused_entry;
+    ftxui_entry_transform_t transform;
+    void*                   transform_userdata;
+    ftxui_destructor_t      transform_destructor;
+    ftxui_callback_t        on_change;
+    void*                   on_change_userdata;
+    ftxui_destructor_t      on_change_destructor;
+} ftxui_radiobox_options_t;
+
+FTXUI_C_API ftxui_radiobox_options_t ftxui_radiobox_options_simple(void);
+FTXUI_C_API ftxui_component_handle_t ftxui_component_radiobox_with_options(ftxui_radiobox_options_t opts);
+
 // --- Menu ---
 FTXUI_C_API ftxui_component_handle_t ftxui_component_menu(const char** entries, int count, int* selected);
 FTXUI_C_API ftxui_component_handle_t ftxui_component_menu_with_callbacks(const char** entries, int count, int* selected, ftxui_callback_t on_change, void* on_change_userdata, ftxui_destructor_t on_change_destructor, ftxui_callback_t on_enter, void* on_enter_userdata, ftxui_destructor_t on_enter_destructor);
@@ -1195,6 +1246,52 @@ FTXUI_C_API ftxui_component_handle_t ftxui_component_menu_entry_animated(const c
 FTXUI_C_API ftxui_component_handle_t ftxui_component_menu_horizontal(const char** entries, int count, int* selected);
 FTXUI_C_API ftxui_component_handle_t ftxui_component_menu_horizontal_animated(const char** entries, int count, int* selected);
 FTXUI_C_API ftxui_component_handle_t ftxui_component_menu_toggle(const char** entries, int count, int* selected);
+
+typedef struct {
+    const char*                    label;
+    ftxui_animated_colors_option_t animated_colors;
+    ftxui_entry_transform_t        transform;
+    void*                          transform_userdata;
+    ftxui_destructor_t             transform_destructor;
+} ftxui_menu_entry_options_t;
+
+FTXUI_C_API ftxui_component_handle_t ftxui_component_menu_entry_with_options(ftxui_menu_entry_options_t opts);
+
+typedef struct {
+    const char**                   entries;
+    int                            count;
+    int*                           selected;
+    int*                           focused_entry;
+    ftxui_direction_t              direction;
+    bool                           has_direction;
+    bool                           underline_enabled;
+    ftxui_animated_colors_option_t animated_colors;
+    ftxui_entry_transform_t        entries_transform;
+    void*                          entries_transform_userdata;
+    ftxui_destructor_t             entries_transform_destructor;
+    ftxui_render_callback_t        elements_prefix;
+    void*                          elements_prefix_userdata;
+    ftxui_destructor_t             elements_prefix_destructor;
+    ftxui_render_callback_t        elements_infix;
+    void*                          elements_infix_userdata;
+    ftxui_destructor_t             elements_infix_destructor;
+    ftxui_render_callback_t        elements_postfix;
+    void*                          elements_postfix_userdata;
+    ftxui_destructor_t             elements_postfix_destructor;
+    ftxui_callback_t               on_change;
+    void*                          on_change_userdata;
+    ftxui_destructor_t             on_change_destructor;
+    ftxui_callback_t               on_enter;
+    void*                          on_enter_userdata;
+    ftxui_destructor_t             on_enter_destructor;
+} ftxui_menu_options_t;
+
+FTXUI_C_API ftxui_menu_options_t ftxui_menu_options_vertical(void);
+FTXUI_C_API ftxui_menu_options_t ftxui_menu_options_vertical_animated(void);
+FTXUI_C_API ftxui_menu_options_t ftxui_menu_options_horizontal(void);
+FTXUI_C_API ftxui_menu_options_t ftxui_menu_options_horizontal_animated(void);
+FTXUI_C_API ftxui_menu_options_t ftxui_menu_options_toggle(void);
+FTXUI_C_API ftxui_component_handle_t ftxui_component_menu_with_options(ftxui_menu_options_t opts);
 
 // --- Dropdown ---
 FTXUI_C_API ftxui_component_handle_t ftxui_component_dropdown(const char** entries, int count, int* selected);
@@ -1212,6 +1309,27 @@ FTXUI_C_API ftxui_component_handle_t ftxui_component_dropdown_custom(
     ftxui_dropdown_transform_callback_t transform, void* transform_userdata, ftxui_destructor_t transform_destructor,
     ftxui_button_transform_t entry_transform, void* entry_transform_userdata, ftxui_destructor_t entry_transform_destructor
 );
+
+typedef struct {
+    const char**                        entries;
+    int                                 count;
+    int*                                selected;
+    bool*                               open;
+    ftxui_entry_transform_t             checkbox_transform;
+    void*                               checkbox_transform_userdata;
+    ftxui_destructor_t                  checkbox_transform_destructor;
+    ftxui_entry_transform_t             radiobox_transform;
+    void*                               radiobox_transform_userdata;
+    ftxui_destructor_t                  radiobox_transform_destructor;
+    ftxui_dropdown_transform_callback_t transform;
+    void*                               transform_userdata;
+    ftxui_destructor_t                  transform_destructor;
+    ftxui_callback_t                    on_change;
+    void*                               on_change_userdata;
+    ftxui_destructor_t                  on_change_destructor;
+} ftxui_dropdown_options_t;
+
+FTXUI_C_API ftxui_component_handle_t ftxui_component_dropdown_with_options(ftxui_dropdown_options_t opts);
 
 // =============================================================================
 // §18  Components — Containers

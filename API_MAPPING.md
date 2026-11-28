@@ -433,9 +433,17 @@ Symbols in the C API that have no direct FTXUI equivalent (helper types, handle 
 | `ButtonOption::Border()` | `ftxui_button_option_border()` | |
 | `ButtonOption::Animated(...)` | `ftxui_button_option_animated(bg, fg, bg_active, fg_active)` | |
 | `Checkbox(label, bool*)` | `ftxui_component_checkbox(label, checked)` | |
-| `Checkbox(label, bool*, on_change)` | `ftxui_component_checkbox_with_change(label, checked, on_change, ud)` | |
+| `Checkbox(label, bool*, on_change)` | `ftxui_component_checkbox_with_change(label, checked, on_change, ud, dtor)` | |
+| `Checkbox(CheckboxOption)` | `ftxui_component_checkbox_with_options(opts)` | `ftxui_checkbox_options_t` (`label`, `checked`, `transform`, `on_change`) |
+| `CheckboxOption::Simple()` | `ftxui_checkbox_options_simple()` | |
 | `Input(content, placeholder)` | `ftxui_component_input(content, placeholder)` | Uses `ftxui_string_handle_t` for content |
 | `Input(content, placeholder, {password:true})` | `ftxui_component_input_password(content, placeholder)` | |
+| `Input(InputOption)` | `ftxui_component_input_with_options(opts)` | Full `ftxui_input_options_t` struct |
+| `InputOption::Default()` | `ftxui_input_options_default()` | |
+| `InputOption::Spacious()` | `ftxui_input_options_spacious()` | |
+| `InputState` | `ftxui_input_state_t` | Passed to `ftxui_input_transform_t` (`element`, `hovered`, `focused`, `is_placeholder`) |
+| `Input` option: `transform` | `ftxui_component_input_with_options(opts)` | Via `ftxui_input_options_t.transform` (`ftxui_input_transform_t`) |
+| `Input` option: `password` | `ftxui_component_input_with_options(opts)` | Via `ftxui_input_options_t.password` |
 | `Input` option: `on_change` | `ftxui_component_input_with_options(opts)` | Via `ftxui_input_options_t.on_change` |
 | `Input` option: `on_enter` | `ftxui_component_input_with_options(opts)` | Via `ftxui_input_options_t.on_enter` |
 | `Input` option: `multiline` | `ftxui_component_input_with_options(opts)` | Via `ftxui_input_options_t.multiline` |
@@ -443,17 +451,27 @@ Symbols in the C API that have no direct FTXUI equivalent (helper types, handle 
 | `Input` option: `cursor_position` | `ftxui_component_input_with_options(opts)` | Via `ftxui_input_options_t.cursor_position` |
 | `Toggle(entries, selected)` | `ftxui_component_toggle(entries, count, selected)` | |
 | `Radiobox(entries, selected)` | `ftxui_component_radiobox(entries, count, selected)` | |
-| `Radiobox` option: `on_change` | `ftxui_component_radiobox_with_change(entries, count, selected, on_change, ud)` | |
+| `Radiobox` option: `on_change` | `ftxui_component_radiobox_with_change(entries, count, selected, on_change, ud, dtor)` | |
+| `Radiobox(RadioboxOption)` | `ftxui_component_radiobox_with_options(opts)` | `ftxui_radiobox_options_t` (`entries`, `selected`, `focused_entry`, `transform`, `on_change`) |
+| `RadioboxOption::Simple()` | `ftxui_radiobox_options_simple()` | |
 | `Menu(entries, selected)` | `ftxui_component_menu(entries, count, selected)` | |
 | `Menu(entries, selected, Horizontal())` | `ftxui_component_menu_horizontal(entries, count, selected)` | |
 | `Menu(entries, selected, HorizontalAnimated())` | `ftxui_component_menu_horizontal_animated(entries, count, selected)` | |
 | `Menu(entries, selected, Toggle())` | `ftxui_component_menu_toggle(entries, count, selected)` | |
-| `Menu` option: `on_change` | `ftxui_component_menu_with_callbacks(entries, count, sel, on_change, ud, on_enter, ud)` | |
-| `Menu` option: `on_enter` | `ftxui_component_menu_with_callbacks(entries, count, sel, on_change, ud, on_enter, ud)` | |
+| `Menu` option: `on_change` | `ftxui_component_menu_with_callbacks(entries, count, sel, on_change, ud, dtor, on_enter, ud, dtor)` | Also available on `ftxui_menu_options_t` |
+| `Menu` option: `on_enter` | `ftxui_component_menu_with_callbacks(entries, count, sel, on_change, ud, dtor, on_enter, ud, dtor)` | Also available on `ftxui_menu_options_t` |
+| `Menu(MenuOption)` | `ftxui_component_menu_with_options(opts)` | `ftxui_menu_options_t` (`entries_transform`, `animated_colors`, `direction`, `underline_enabled`, prefix/infix/postfix, `on_change`, `on_enter`, `focused_entry`) |
+| `MenuOption::Vertical()` | `ftxui_menu_options_vertical()` | |
+| `MenuOption::VerticalAnimated()` | `ftxui_menu_options_vertical_animated()` | |
+| `MenuOption::Horizontal()` | `ftxui_menu_options_horizontal()` | |
+| `MenuOption::HorizontalAnimated()` | `ftxui_menu_options_horizontal_animated()` | |
+| `MenuOption::Toggle()` | `ftxui_menu_options_toggle()` | |
 | `MenuEntry(label)` | `ftxui_component_menu_entry(label)` | |
 | `MenuEntry(label, {animated_colors})` | `ftxui_component_menu_entry_animated(label, colors)` | |
+| `MenuEntry(MenuEntryOption)` | `ftxui_component_menu_entry_with_options(opts)` | `ftxui_menu_entry_options_t` (`label`, `animated_colors`, `transform`) |
 | `Dropdown(entries, selected)` | `ftxui_component_dropdown(entries, count, selected)` | |
-| `Dropdown(DropdownOption)` | `ftxui_component_dropdown_custom(entries, count, selected, transform, ...)` | Partial — transform + entry transform only |
+| `Dropdown(DropdownOption)` (shorthand) | `ftxui_component_dropdown_custom(entries, count, selected, transform, ...)` | Layout transform + radiobox entry transform |
+| `Dropdown(DropdownOption)` | `ftxui_component_dropdown_with_options(opts)` | `ftxui_dropdown_options_t` (`open`, `checkbox_transform`, `radiobox_transform`, `transform`, `on_change`) |
 | `Slider(label, int*, min, max, inc)` | `ftxui_component_slider(label, value, min, max, increment)` | |
 | `Slider(label, float*, min, max, inc)` | `ftxui_component_slider_float(label, value, min, max, increment)` | |
 | `Slider(SliderOption<int>)` | `ftxui_component_slider_int_direction(value, min, max, inc, direction)` | No `on_change` |

@@ -1219,7 +1219,7 @@ static ftxui::AnimatedColorsOption to_ftxui_animated_colors(ftxui_animated_color
 // Helper to convert C-style entry state to C++ EntryState
 static ftxui::EntryState to_ftxui_entry_state(ftxui_entry_state_t c_state) {
     ftxui::EntryState state;
-    state.label = c_state.label;
+    state.label = c_state.label ? c_state.label : "";
     state.state = c_state.state;
     state.active = c_state.active;
     state.focused = c_state.focused;
@@ -1247,22 +1247,46 @@ static ftxui_element_handle_t make_button_transform_wrapper(ftxui_entry_state_t 
     return create_element_wrapper(std::move(element));
 }
 
+static std::function<ftxui::Element(const ftxui::EntryState&)> make_entry_transform_fn(
+    ftxui_entry_transform_t cb,
+    void* ud,
+    ftxui_destructor_t dtor
+) {
+    auto cleanup = std::make_shared<CallbackCleanup>(dtor, ud);
+    return [cb, ud, cleanup](const ftxui::EntryState& state) -> ftxui::Element {
+        ftxui_entry_state_t c_state = to_ftxui_c_entry_state(state);
+        ftxui_element_handle_t handle = cb(c_state, ud);
+        if (!handle) return ftxui::text(state.label);
+        auto* wrapper = static_cast<FTXUIElementWrapper*>(handle);
+        ftxui::Element el = std::move(wrapper->element);
+        delete wrapper;
+        return el;
+    };
+}
+
+static std::function<ftxui::Element()> make_render_callback_fn(
+    ftxui_render_callback_t cb,
+    void* ud,
+    ftxui_destructor_t dtor
+) {
+    auto cleanup = std::make_shared<CallbackCleanup>(dtor, ud);
+    return [cb, ud, cleanup]() -> ftxui::Element {
+        ftxui_element_handle_t handle = cb(ud);
+        if (!handle) return ftxui::emptyElement();
+        auto* wrapper = static_cast<FTXUIElementWrapper*>(handle);
+        ftxui::Element el = std::move(wrapper->element);
+        delete wrapper;
+        return el;
+    };
+}
+
 static ftxui::ButtonOption to_ftxui_button_option(ftxui_button_option_t option) {
     ftxui::ButtonOption res;
 
     res.animated_colors = to_ftxui_animated_colors(option.animated_colors);
 
     if (option.transform) {
-        auto cleanup = std::make_shared<CallbackCleanup>(option.transform_destructor, option.transform_userdata);
-        res.transform = [option, cleanup](const ftxui::EntryState& state) {
-            ftxui_entry_state_t c_state = to_ftxui_c_entry_state(state);
-            ftxui_element_handle_t handle = option.transform(c_state, option.transform_userdata);
-            if (!handle) return ftxui::text(state.label);
-            auto* wrapper = static_cast<FTXUIElementWrapper*>(handle);
-            ftxui::Element el = std::move(wrapper->element);
-            delete wrapper;
-            return el;
-        };
+        res.transform = make_entry_transform_fn(option.transform, option.transform_userdata, option.transform_destructor);
     }
 
     return res;
@@ -2249,7 +2273,11 @@ ftxui_component_handle_t ftxui_component_button_with_options(const char* label, 
     opt.on_click = [on_click, userdata, click_cleanup] {
         if (on_click) on_click(userdata);
     };
-    wrapper->component = ftxui::Button(label, opt.on_click, opt);
+    ftxui::Component comp = ftxui::Button(label, opt.on_click, opt);
+    if (!options.transform && options.transform_destructor && options.transform_userdata) {
+        comp = attach_destructor(std::move(comp), options.transform_destructor, options.transform_userdata);
+    }
+    wrapper->component = std::move(comp);
     return static_cast<ftxui_component_handle_t>(wrapper);
 } catch (...) { ftxui_c_fatal_exception("ftxui_component_button_with_options"); }
 }
@@ -2345,7 +2373,7 @@ ftxui_component_handle_t ftxui_component_checkbox_with_change(const char* label,
     auto* wrapper = new FTXUIComponentWrapper();
     ftxui::CheckboxOption opt = ftxui::CheckboxOption::Simple();
     opt.label = label ? label : "";
-    opt.checked = checked;
+    if (checked) opt.checked = checked;
     if (on_change) {
         auto cleanup = std::make_shared<CallbackCleanup>(destructor, userdata);
         opt.on_change = [on_change, userdata, cleanup] { on_change(userdata); };
@@ -2355,6 +2383,45 @@ ftxui_component_handle_t ftxui_component_checkbox_with_change(const char* label,
     }
     return static_cast<ftxui_component_handle_t>(wrapper);
 } catch (...) { ftxui_c_fatal_exception("ftxui_component_checkbox_with_change"); }
+}
+
+static ftxui_element_handle_t checkbox_transform_simple_wrapper(ftxui_entry_state_t c_state, void* userdata) {
+    return make_button_transform_wrapper(c_state, userdata, [](const ftxui::EntryState& state, void* /*unused*/) {
+        return ftxui::CheckboxOption::Simple().transform(state);
+    });
+}
+
+ftxui_checkbox_options_t ftxui_checkbox_options_simple(void) { try {
+    ftxui_checkbox_options_t res = {};
+    res.transform = checkbox_transform_simple_wrapper;
+    return res;
+} catch (...) { ftxui_c_fatal_exception("ftxui_checkbox_options_simple"); }
+}
+
+ftxui_component_handle_t ftxui_component_checkbox_with_options(ftxui_checkbox_options_t opts) { try {
+    auto* wrapper = new FTXUIComponentWrapper();
+    ftxui::CheckboxOption opt = ftxui::CheckboxOption::Simple();
+    if (opts.label) opt.label = opts.label;
+    if (opts.checked) opt.checked = opts.checked;
+    if (opts.transform) {
+        opt.transform = make_entry_transform_fn(opts.transform, opts.transform_userdata, opts.transform_destructor);
+    }
+    if (opts.on_change) {
+        auto cb = opts.on_change;
+        auto ud = opts.on_change_userdata;
+        auto cleanup = std::make_shared<CallbackCleanup>(opts.on_change_destructor, ud);
+        opt.on_change = [cb, ud, cleanup] { cb(ud); };
+    }
+    ftxui::Component comp = ftxui::Checkbox(std::move(opt));
+    if (!opts.transform && opts.transform_destructor && opts.transform_userdata) {
+        comp = attach_destructor(std::move(comp), opts.transform_destructor, opts.transform_userdata);
+    }
+    if (!opts.on_change && opts.on_change_destructor && opts.on_change_userdata) {
+        comp = attach_destructor(std::move(comp), opts.on_change_destructor, opts.on_change_userdata);
+    }
+    wrapper->component = std::move(comp);
+    return static_cast<ftxui_component_handle_t>(wrapper);
+} catch (...) { ftxui_c_fatal_exception("ftxui_component_checkbox_with_options"); }
 }
 
 // --- String handle ---
@@ -2402,35 +2469,96 @@ ftxui_component_handle_t ftxui_component_input_password(ftxui_string_handle_t co
 } catch (...) { ftxui_c_fatal_exception("ftxui_component_input_password"); }
 }
 
+static ftxui_element_handle_t apply_cpp_input_transform(
+    ftxui_input_state_t c_state,
+    const std::function<ftxui::Element(ftxui::InputState)>& cpp_transform
+) {
+    auto* in_wrapper = static_cast<FTXUIElementWrapper*>(c_state.element);
+    ftxui::Element elem = in_wrapper ? std::move(in_wrapper->element) : ftxui::emptyElement();
+    delete in_wrapper;
+    ftxui::InputState state{
+        std::move(elem),
+        c_state.hovered,
+        c_state.focused,
+        c_state.is_placeholder,
+    };
+    return create_element_wrapper(cpp_transform(std::move(state)));
+}
+
+static ftxui_element_handle_t input_transform_default_wrapper(ftxui_input_state_t c_state, void* /*userdata*/) {
+    return apply_cpp_input_transform(c_state, ftxui::InputOption::Default().transform);
+}
+
+static ftxui_element_handle_t input_transform_spacious_wrapper(ftxui_input_state_t c_state, void* /*userdata*/) {
+    return apply_cpp_input_transform(c_state, ftxui::InputOption::Spacious().transform);
+}
+
+ftxui_input_options_t ftxui_input_options_default(void) { try {
+    ftxui_input_options_t res = {};
+    res.transform = input_transform_default_wrapper;
+    return res;
+} catch (...) { ftxui_c_fatal_exception("ftxui_input_options_default"); }
+}
+
+ftxui_input_options_t ftxui_input_options_spacious(void) { try {
+    ftxui_input_options_t res = {};
+    res.transform = input_transform_spacious_wrapper;
+    return res;
+} catch (...) { ftxui_c_fatal_exception("ftxui_input_options_spacious"); }
+}
+
 ftxui_component_handle_t ftxui_component_input_with_options(ftxui_input_options_t opts) { try {
     auto* str_wrapper = static_cast<FTXUIStringWrapper*>(opts.content);
-    if (!str_wrapper) return nullptr;
     auto* wrapper = new FTXUIComponentWrapper();
     ftxui::InputOption opt = ftxui::InputOption::Default();
-    opt.content = &str_wrapper->value;
+    if (str_wrapper) opt.content = &str_wrapper->value;
     if (opts.placeholder) opt.placeholder = opts.placeholder;
     if (opts.multiline) opt.multiline = opts.multiline;
     if (opts.insert) opt.insert = opts.insert;
     if (opts.cursor_position) opt.cursor_position = opts.cursor_position;
+    if (opts.password) opt.password = opts.password;
+    if (opts.transform) {
+        auto cb = opts.transform;
+        auto ud = opts.transform_userdata;
+        auto cleanup = std::make_shared<CallbackCleanup>(opts.transform_destructor, ud);
+        opt.transform = [cb, ud, cleanup](ftxui::InputState state) -> ftxui::Element {
+            auto* in_wrapper = new FTXUIElementWrapper{std::move(state.element)};
+            ftxui_input_state_t c_state;
+            c_state.element = static_cast<ftxui_element_handle_t>(in_wrapper);
+            c_state.hovered = state.hovered;
+            c_state.focused = state.focused;
+            c_state.is_placeholder = state.is_placeholder;
+            ftxui_element_handle_t out_h = cb(c_state, ud);
+            auto* out_wrapper = static_cast<FTXUIElementWrapper*>(out_h);
+            if (!out_wrapper) return ftxui::emptyElement();
+            ftxui::Element result = std::move(out_wrapper->element);
+            delete out_wrapper;
+            return result;
+        };
+    }
     if (opts.on_change) {
         auto cb = opts.on_change;
         auto ud = opts.on_change_userdata;
         auto cleanup = std::make_shared<CallbackCleanup>(opts.on_change_destructor, ud);
         opt.on_change = [cb, ud, cleanup] { cb(ud); };
-    } else if (opts.on_change_destructor && opts.on_change_userdata) {
-        auto cleanup = std::make_shared<CallbackCleanup>(opts.on_change_destructor, opts.on_change_userdata);
-        opt.on_change = [cleanup] {};
     }
     if (opts.on_enter) {
         auto cb = opts.on_enter;
         auto ud = opts.on_enter_userdata;
         auto cleanup = std::make_shared<CallbackCleanup>(opts.on_enter_destructor, ud);
         opt.on_enter = [cb, ud, cleanup] { cb(ud); };
-    } else if (opts.on_enter_destructor && opts.on_enter_userdata) {
-        auto cleanup = std::make_shared<CallbackCleanup>(opts.on_enter_destructor, opts.on_enter_userdata);
-        opt.on_enter = [cleanup] {};
     }
-    wrapper->component = ftxui::Input(opt);
+    ftxui::Component comp = ftxui::Input(std::move(opt));
+    if (!opts.transform && opts.transform_destructor && opts.transform_userdata) {
+        comp = attach_destructor(std::move(comp), opts.transform_destructor, opts.transform_userdata);
+    }
+    if (!opts.on_change && opts.on_change_destructor && opts.on_change_userdata) {
+        comp = attach_destructor(std::move(comp), opts.on_change_destructor, opts.on_change_userdata);
+    }
+    if (!opts.on_enter && opts.on_enter_destructor && opts.on_enter_userdata) {
+        comp = attach_destructor(std::move(comp), opts.on_enter_destructor, opts.on_enter_userdata);
+    }
+    wrapper->component = std::move(comp);
     return static_cast<ftxui_component_handle_t>(wrapper);
 } catch (...) { ftxui_c_fatal_exception("ftxui_component_input_with_options"); }
 }
@@ -2508,7 +2636,7 @@ ftxui_component_handle_t ftxui_component_radiobox_with_change(const char** entri
         radio_entries.push_back(entries[i] ? entries[i] : "");
     }
     opt.entries = std::move(radio_entries);
-    opt.selected = selected;
+    if (selected) opt.selected = selected;
     if (on_change) {
         auto cleanup = std::make_shared<CallbackCleanup>(destructor, userdata);
         opt.on_change = [on_change, userdata, cleanup] { on_change(userdata); };
@@ -2518,6 +2646,53 @@ ftxui_component_handle_t ftxui_component_radiobox_with_change(const char** entri
     }
     return static_cast<ftxui_component_handle_t>(wrapper);
 } catch (...) { ftxui_c_fatal_exception("ftxui_component_radiobox_with_change"); }
+}
+
+static ftxui_element_handle_t radiobox_transform_simple_wrapper(ftxui_entry_state_t c_state, void* userdata) {
+    return make_button_transform_wrapper(c_state, userdata, [](const ftxui::EntryState& state, void* /*unused*/) {
+        return ftxui::RadioboxOption::Simple().transform(state);
+    });
+}
+
+ftxui_radiobox_options_t ftxui_radiobox_options_simple(void) { try {
+    ftxui_radiobox_options_t res = {};
+    res.transform = radiobox_transform_simple_wrapper;
+    return res;
+} catch (...) { ftxui_c_fatal_exception("ftxui_radiobox_options_simple"); }
+}
+
+ftxui_component_handle_t ftxui_component_radiobox_with_options(ftxui_radiobox_options_t opts) { try {
+    auto* wrapper = new FTXUIComponentWrapper();
+    ftxui::RadioboxOption opt = ftxui::RadioboxOption::Simple();
+    std::vector<std::string> radio_entries;
+    if (opts.entries && opts.count > 0) {
+        radio_entries.reserve(opts.count);
+        for (int i = 0; i < opts.count; ++i) {
+            radio_entries.push_back(opts.entries[i] ? opts.entries[i] : "");
+        }
+    }
+    opt.entries = std::move(radio_entries);
+    if (opts.selected) opt.selected = opts.selected;
+    if (opts.focused_entry) opt.focused_entry = opts.focused_entry;
+    if (opts.transform) {
+        opt.transform = make_entry_transform_fn(opts.transform, opts.transform_userdata, opts.transform_destructor);
+    }
+    if (opts.on_change) {
+        auto cb = opts.on_change;
+        auto ud = opts.on_change_userdata;
+        auto cleanup = std::make_shared<CallbackCleanup>(opts.on_change_destructor, ud);
+        opt.on_change = [cb, ud, cleanup] { cb(ud); };
+    }
+    ftxui::Component comp = ftxui::Radiobox(std::move(opt));
+    if (!opts.transform && opts.transform_destructor && opts.transform_userdata) {
+        comp = attach_destructor(std::move(comp), opts.transform_destructor, opts.transform_userdata);
+    }
+    if (!opts.on_change && opts.on_change_destructor && opts.on_change_userdata) {
+        comp = attach_destructor(std::move(comp), opts.on_change_destructor, opts.on_change_userdata);
+    }
+    wrapper->component = std::move(comp);
+    return static_cast<ftxui_component_handle_t>(wrapper);
+} catch (...) { ftxui_c_fatal_exception("ftxui_component_radiobox_with_options"); }
 }
 
 ftxui_component_handle_t ftxui_component_container_vertical() { try {
@@ -2690,31 +2865,211 @@ ftxui_component_handle_t ftxui_component_menu_toggle(const char** entries, int c
 } catch (...) { ftxui_c_fatal_exception("ftxui_component_menu_toggle"); }
 }
 
+ftxui_component_handle_t ftxui_component_menu_entry_with_options(ftxui_menu_entry_options_t opts) { try {
+    auto* wrapper = new FTXUIComponentWrapper();
+    ftxui::MenuEntryOption opt;
+    if (opts.label) opt.label = opts.label;
+    opt.animated_colors = to_ftxui_animated_colors(opts.animated_colors);
+    if (opts.transform) {
+        opt.transform = make_entry_transform_fn(opts.transform, opts.transform_userdata, opts.transform_destructor);
+    }
+    ftxui::Component comp = ftxui::MenuEntry(std::move(opt));
+    if (!opts.transform && opts.transform_destructor && opts.transform_userdata) {
+        comp = attach_destructor(std::move(comp), opts.transform_destructor, opts.transform_userdata);
+    }
+    wrapper->component = std::move(comp);
+    return static_cast<ftxui_component_handle_t>(wrapper);
+} catch (...) { ftxui_c_fatal_exception("ftxui_component_menu_entry_with_options"); }
+}
+
+static ftxui_element_handle_t menu_transform_vertical_wrapper(ftxui_entry_state_t c_state, void* userdata) {
+    return make_button_transform_wrapper(c_state, userdata, [](const ftxui::EntryState& state, void* /*unused*/) {
+        return ftxui::MenuOption::Vertical().entries_option.transform(state);
+    });
+}
+
+static ftxui_element_handle_t menu_transform_vertical_animated_wrapper(ftxui_entry_state_t c_state, void* userdata) {
+    return make_button_transform_wrapper(c_state, userdata, [](const ftxui::EntryState& state, void* /*unused*/) {
+        return ftxui::MenuOption::VerticalAnimated().entries_option.transform(state);
+    });
+}
+
+static ftxui_element_handle_t menu_transform_horizontal_wrapper(ftxui_entry_state_t c_state, void* userdata) {
+    return make_button_transform_wrapper(c_state, userdata, [](const ftxui::EntryState& state, void* /*unused*/) {
+        return ftxui::MenuOption::Horizontal().entries_option.transform(state);
+    });
+}
+
+static ftxui_element_handle_t menu_infix_space_wrapper(void* /*userdata*/) {
+    return create_element_wrapper(ftxui::text(" "));
+}
+
+static ftxui_element_handle_t menu_infix_toggle_wrapper(void* /*userdata*/) {
+    return create_element_wrapper(ftxui::text("│") | ftxui::automerge);
+}
+
+ftxui_menu_options_t ftxui_menu_options_vertical(void) { try {
+    ftxui_menu_options_t res = {};
+    res.has_direction = true;
+    res.direction = FTXUI_DIRECTION_DOWN;
+    res.entries_transform = menu_transform_vertical_wrapper;
+    return res;
+} catch (...) { ftxui_c_fatal_exception("ftxui_menu_options_vertical"); }
+}
+
+ftxui_menu_options_t ftxui_menu_options_vertical_animated(void) { try {
+    ftxui_menu_options_t res = {};
+    res.has_direction = true;
+    res.direction = FTXUI_DIRECTION_DOWN;
+    res.underline_enabled = true;
+    res.entries_transform = menu_transform_vertical_animated_wrapper;
+    return res;
+} catch (...) { ftxui_c_fatal_exception("ftxui_menu_options_vertical_animated"); }
+}
+
+ftxui_menu_options_t ftxui_menu_options_horizontal(void) { try {
+    ftxui_menu_options_t res = {};
+    res.has_direction = true;
+    res.direction = FTXUI_DIRECTION_RIGHT;
+    res.entries_transform = menu_transform_horizontal_wrapper;
+    res.elements_infix = menu_infix_space_wrapper;
+    return res;
+} catch (...) { ftxui_c_fatal_exception("ftxui_menu_options_horizontal"); }
+}
+
+ftxui_menu_options_t ftxui_menu_options_horizontal_animated(void) { try {
+    ftxui_menu_options_t res = ftxui_menu_options_horizontal();
+    res.underline_enabled = true;
+    return res;
+} catch (...) { ftxui_c_fatal_exception("ftxui_menu_options_horizontal_animated"); }
+}
+
+ftxui_menu_options_t ftxui_menu_options_toggle(void) { try {
+    ftxui_menu_options_t res = ftxui_menu_options_horizontal();
+    res.elements_infix = menu_infix_toggle_wrapper;
+    return res;
+} catch (...) { ftxui_c_fatal_exception("ftxui_menu_options_toggle"); }
+}
+
+ftxui_component_handle_t ftxui_component_menu_with_options(ftxui_menu_options_t opts) { try {
+    auto* wrapper = new FTXUIComponentWrapper();
+    ftxui::MenuOption opt = ftxui::MenuOption::Vertical();
+    std::vector<std::string> menu_entries;
+    if (opts.entries && opts.count > 0) {
+        menu_entries.reserve(opts.count);
+        for (int i = 0; i < opts.count; ++i) {
+            menu_entries.push_back(opts.entries[i] ? opts.entries[i] : "");
+        }
+    }
+    opt.entries = std::move(menu_entries);
+    if (opts.selected) opt.selected = opts.selected;
+    if (opts.focused_entry) opt.focused_entry = opts.focused_entry;
+    if (opts.has_direction) opt.direction = to_ftxui_direction(opts.direction);
+    opt.underline.enabled = opts.underline_enabled;
+    opt.entries_option.animated_colors = to_ftxui_animated_colors(opts.animated_colors);
+    if (opts.entries_transform) {
+        opt.entries_option.transform = make_entry_transform_fn(opts.entries_transform, opts.entries_transform_userdata, opts.entries_transform_destructor);
+    }
+    if (opts.elements_prefix) {
+        opt.elements_prefix = make_render_callback_fn(opts.elements_prefix, opts.elements_prefix_userdata, opts.elements_prefix_destructor);
+    }
+    if (opts.elements_infix) {
+        opt.elements_infix = make_render_callback_fn(opts.elements_infix, opts.elements_infix_userdata, opts.elements_infix_destructor);
+    }
+    if (opts.elements_postfix) {
+        opt.elements_postfix = make_render_callback_fn(opts.elements_postfix, opts.elements_postfix_userdata, opts.elements_postfix_destructor);
+    }
+    if (opts.on_change) {
+        auto cb = opts.on_change;
+        auto ud = opts.on_change_userdata;
+        auto cleanup = std::make_shared<CallbackCleanup>(opts.on_change_destructor, ud);
+        opt.on_change = [cb, ud, cleanup] { cb(ud); };
+    }
+    if (opts.on_enter) {
+        auto cb = opts.on_enter;
+        auto ud = opts.on_enter_userdata;
+        auto cleanup = std::make_shared<CallbackCleanup>(opts.on_enter_destructor, ud);
+        opt.on_enter = [cb, ud, cleanup] { cb(ud); };
+    }
+    ftxui::Component comp = ftxui::Menu(std::move(opt));
+    if (!opts.entries_transform && opts.entries_transform_destructor && opts.entries_transform_userdata) {
+        comp = attach_destructor(std::move(comp), opts.entries_transform_destructor, opts.entries_transform_userdata);
+    }
+    if (!opts.elements_prefix && opts.elements_prefix_destructor && opts.elements_prefix_userdata) {
+        comp = attach_destructor(std::move(comp), opts.elements_prefix_destructor, opts.elements_prefix_userdata);
+    }
+    if (!opts.elements_infix && opts.elements_infix_destructor && opts.elements_infix_userdata) {
+        comp = attach_destructor(std::move(comp), opts.elements_infix_destructor, opts.elements_infix_userdata);
+    }
+    if (!opts.elements_postfix && opts.elements_postfix_destructor && opts.elements_postfix_userdata) {
+        comp = attach_destructor(std::move(comp), opts.elements_postfix_destructor, opts.elements_postfix_userdata);
+    }
+    if (!opts.on_change && opts.on_change_destructor && opts.on_change_userdata) {
+        comp = attach_destructor(std::move(comp), opts.on_change_destructor, opts.on_change_userdata);
+    }
+    if (!opts.on_enter && opts.on_enter_destructor && opts.on_enter_userdata) {
+        comp = attach_destructor(std::move(comp), opts.on_enter_destructor, opts.on_enter_userdata);
+    }
+    wrapper->component = std::move(comp);
+    return static_cast<ftxui_component_handle_t>(wrapper);
+} catch (...) { ftxui_c_fatal_exception("ftxui_component_menu_with_options"); }
+}
+
 ftxui_component_handle_t ftxui_component_dropdown_custom(
     const char** entries, int count, int* selected,
     ftxui_dropdown_transform_callback_t transform, void* transform_userdata, ftxui_destructor_t transform_destructor,
     ftxui_button_transform_t entry_transform, void* entry_transform_userdata, ftxui_destructor_t entry_transform_destructor
 ) { try {
+    ftxui_dropdown_options_t opts = {};
+    opts.entries = entries;
+    opts.count = count;
+    opts.selected = selected;
+    opts.transform = transform;
+    opts.transform_userdata = transform_userdata;
+    opts.transform_destructor = transform_destructor;
+    opts.radiobox_transform = entry_transform;
+    opts.radiobox_transform_userdata = entry_transform_userdata;
+    opts.radiobox_transform_destructor = entry_transform_destructor;
+    return ftxui_component_dropdown_with_options(opts);
+} catch (...) { ftxui_c_fatal_exception("ftxui_component_dropdown_custom"); }
+}
+
+ftxui_component_handle_t ftxui_component_dropdown_with_options(ftxui_dropdown_options_t opts) { try {
     std::vector<std::string> v;
-    for (int i = 0; i < count; i++) v.push_back(entries[i] ? entries[i] : "");
+    if (opts.entries && opts.count > 0) {
+        v.reserve(opts.count);
+        for (int i = 0; i < opts.count; i++) v.push_back(opts.entries[i] ? opts.entries[i] : "");
+    }
 
     ftxui::DropdownOption opt;
     opt.radiobox.entries = std::move(v);
-    if (selected) opt.radiobox.selected = selected;
+    if (opts.selected) opt.radiobox.selected = opts.selected;
+    if (opts.open) {
+        opt.open = opts.open;
+        opt.checkbox.checked = opts.open;
+    }
 
-    if (transform) {
-        auto cleanup = std::make_shared<CallbackCleanup>(transform_destructor, transform_userdata);
-        opt.transform = [transform, transform_userdata, cleanup](bool open, ftxui::Element checkbox, ftxui::Element radiobox) -> ftxui::Element {
-            auto* cb = new FTXUIElementWrapper();
-            cb->element = checkbox;
-            auto* rb = new FTXUIElementWrapper();
-            rb->element = radiobox;
+    if (opts.checkbox_transform) {
+        opt.checkbox.transform = make_entry_transform_fn(opts.checkbox_transform, opts.checkbox_transform_userdata, opts.checkbox_transform_destructor);
+    }
 
-            ftxui_element_handle_t result_h = transform(
+    if (opts.radiobox_transform) {
+        opt.radiobox.transform = make_entry_transform_fn(opts.radiobox_transform, opts.radiobox_transform_userdata, opts.radiobox_transform_destructor);
+    }
+
+    if (opts.transform) {
+        auto cb = opts.transform;
+        auto ud = opts.transform_userdata;
+        auto cleanup = std::make_shared<CallbackCleanup>(opts.transform_destructor, ud);
+        opt.transform = [cb, ud, cleanup](bool open, ftxui::Element checkbox, ftxui::Element radiobox) -> ftxui::Element {
+            auto* cb_w = new FTXUIElementWrapper{checkbox};
+            auto* rb_w = new FTXUIElementWrapper{radiobox};
+
+            ftxui_element_handle_t result_h = cb(
                 open,
-                static_cast<ftxui_element_handle_t>(cb),
-                static_cast<ftxui_element_handle_t>(rb),
-                transform_userdata
+                static_cast<ftxui_element_handle_t>(cb_w),
+                static_cast<ftxui_element_handle_t>(rb_w),
+                ud
             );
 
             auto* rw = static_cast<FTXUIElementWrapper*>(result_h);
@@ -2725,23 +3080,31 @@ ftxui_component_handle_t ftxui_component_dropdown_custom(
         };
     }
 
-    if (entry_transform) {
-        auto cleanup = std::make_shared<CallbackCleanup>(entry_transform_destructor, entry_transform_userdata);
-        opt.radiobox.transform = [entry_transform, entry_transform_userdata, cleanup](const ftxui::EntryState& state) -> ftxui::Element {
-            ftxui_entry_state_t c_state = to_ftxui_c_entry_state(state);
-            ftxui_element_handle_t h = entry_transform(c_state, entry_transform_userdata);
-            if (!h) return ftxui::text(state.label);
-            auto* w = static_cast<FTXUIElementWrapper*>(h);
-            ftxui::Element el = std::move(w->element);
-            delete w;
-            return el;
-        };
+    if (opts.on_change) {
+        auto cb = opts.on_change;
+        auto ud = opts.on_change_userdata;
+        auto cleanup = std::make_shared<CallbackCleanup>(opts.on_change_destructor, ud);
+        opt.radiobox.on_change = [cb, ud, cleanup] { cb(ud); };
+    }
+
+    ftxui::Component comp = ftxui::Dropdown(std::move(opt));
+    if (!opts.checkbox_transform && opts.checkbox_transform_destructor && opts.checkbox_transform_userdata) {
+        comp = attach_destructor(std::move(comp), opts.checkbox_transform_destructor, opts.checkbox_transform_userdata);
+    }
+    if (!opts.radiobox_transform && opts.radiobox_transform_destructor && opts.radiobox_transform_userdata) {
+        comp = attach_destructor(std::move(comp), opts.radiobox_transform_destructor, opts.radiobox_transform_userdata);
+    }
+    if (!opts.transform && opts.transform_destructor && opts.transform_userdata) {
+        comp = attach_destructor(std::move(comp), opts.transform_destructor, opts.transform_userdata);
+    }
+    if (!opts.on_change && opts.on_change_destructor && opts.on_change_userdata) {
+        comp = attach_destructor(std::move(comp), opts.on_change_destructor, opts.on_change_userdata);
     }
 
     auto* wrapper = new FTXUIComponentWrapper();
-    wrapper->component = ftxui::Dropdown(std::move(opt));
+    wrapper->component = std::move(comp);
     return static_cast<ftxui_component_handle_t>(wrapper);
-} catch (...) { ftxui_c_fatal_exception("ftxui_component_dropdown_custom"); }
+} catch (...) { ftxui_c_fatal_exception("ftxui_component_dropdown_with_options"); }
 }
 
 // =============================================================================
